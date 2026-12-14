@@ -4,7 +4,7 @@
 #   ~/.local/bin/ruleta      el comando que abre o cierra la ruleta
 #   ~/.local/share/applications/ruleta.desktop   para que aparezca en el menú de aplicaciones
 #   ~/.config/autostart/ruleta.desktop           para que arranque sola (escondida) al iniciar sesión
-#   Atajo Ctrl+Alt+G: en GNOME se configura solo; en KDE (Bazzite) y COSMIC (Pop!_OS 24.04) te dice cómo hacerlo.
+#   Atajo Ctrl+Alt+G: en GNOME y COSMIC (Pop!_OS 24.04) se configura solo; en KDE (Bazzite) te dice cómo hacerlo.
 # Se puede volver a correr para actualizar. Para desinstalar: ./instalar.sh --desinstalar
 set -euo pipefail
 
@@ -18,6 +18,7 @@ GNOME_RUTA="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/rul
 if [ "${1:-}" = "--desinstalar" ]; then
     if [ -x "$COMANDO" ]; then "$COMANDO" --salir || true; fi   # la que está corriendo de fondo
     rm -rf "$DESTINO" "$COMANDO" "$ESCRITORIO" "$AUTOARRANQUE"
+    python3 "$ORIGEN/atajo_cosmic.py" sacar "$COMANDO" || true   # COSMIC (si no hay nada, no hace nada)
     if command -v gsettings >/dev/null && gsettings list-keys org.gnome.settings-daemon.plugins.media-keys >/dev/null 2>&1; then
         actuales="$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings)"
         nuevos="$(python3 -c 'import ast,sys; l=[x for x in ast.literal_eval(sys.argv[1].replace("@as ","")) if x!=sys.argv[2]]; print(l)' "$actuales" "$GNOME_RUTA")"
@@ -105,10 +106,20 @@ elif [[ "$escritorio" == *KDE* ]]; then
     echo "  2. Tocá 'Añadir nuevo' -> 'Aplicación' y elegí 'Ruleta'."
     echo "  3. Asignale Ctrl+Alt+G y aplicá."
 elif [[ "$escritorio" == *COSMIC* ]]; then
-    echo "Falta un paso:"
-    echo "  1. Abrí Configuración -> Teclado -> Atajos de teclado -> Atajos personalizados."
-    echo "  2. Agregá uno con el comando:   $COMANDO"
-    echo "  3. Asignale Ctrl+Alt+G."
+    estado=0
+    python3 "$ORIGEN/atajo_cosmic.py" poner "$COMANDO" || estado=$?
+    if [ "$estado" = 0 ]; then
+        echo "Listo. Apretá Ctrl+Alt+G."
+    else
+        if [ "$estado" = 2 ]; then
+            echo "Ctrl+Alt+G ya lo usa otro atajo, así que no lo toqué. Elegí otra tecla:"
+        else
+            echo "No pude agregar el atajo solo. Falta un paso:"
+        fi
+        echo "  1. Abrí Configuración -> Teclado -> Atajos de teclado -> Atajos personalizados."
+        echo "  2. Agregá uno con el comando:   $COMANDO"
+        echo "  3. Asignale Ctrl+Alt+G (u otra tecla libre)."
+    fi
 else
     echo "No reconocí el escritorio ('$escritorio'). Creá un atajo de teclado Ctrl+Alt+G que ejecute:"
     echo "  $COMANDO"

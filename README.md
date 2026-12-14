@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/Kameth11/ruleta/main/instalar-web.s
 ```
 
 O desde la carpeta: `bash linux/instalar.sh`. La primera vez baja unos 200 MB (Qt) y no pide contraseña.
-En GNOME el atajo Ctrl+Alt+G queda solo; en KDE (Bazzite) y COSMIC el instalador te dice cómo asignarlo.
+En GNOME y COSMIC el atajo Ctrl+Alt+G queda solo; en KDE (Bazzite) el instalador te dice cómo asignarlo.
 Desinstalar: `bash linux/instalar.sh --desinstalar`.
 
 ## Tus accesos y combos
