@@ -1,0 +1,17 @@
+# Accesos extra de la ruleta (categoría "Accesos"), en este orden.
+# Una línea por cosa:   Nombre | qué abrir | ícono (opcional)
+#   "qué abrir" puede ser un programa (.exe), una carpeta o una página web.
+#   "ícono" puede ser un .exe (usa su ícono) o una imagen .png / .jpg / .ico.
+#   %USERPROFILE% y %LOCALAPPDATA% sirven en cualquier PC (no dependen de tu nombre de usuario).
+#
+# Combos (categoría "Combos"): varias cosas de una, en orden, separadas por +
+#   Nombre | combo: paso + paso + ... | ícono (opcional)
+#   Un paso es el nombre de algo de la ruleta (un acceso o un juego), o "App 30%" para dejar
+#   esa aplicación en 30 % de volumen (solo si ya tiene el audio abierto). Ejemplo:
+# Jugar CS2 | combo: Discord + Counter-Strike 2 + Chrome 30% | %LOCALAPPDATA%\Discord\app.ico
+#
+# Las líneas que empiezan con # no se leen. Los cambios se ven la próxima vez que abrís la ruleta.
+
+YouTube | https://www.youtube.com
+Descargas | %USERPROFILE%\Downloads
+Discord | discord:// | %LOCALAPPDATA%\Discord\app.ico
