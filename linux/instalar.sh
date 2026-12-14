@@ -3,6 +3,7 @@
 #   ~/.local/share/ruleta/   el programa y su propio Python con PySide6 (Qt)
 #   ~/.local/bin/ruleta      el comando que abre o cierra la ruleta
 #   ~/.local/share/applications/ruleta.desktop   para que aparezca en el menú de aplicaciones
+#   ~/.config/autostart/ruleta.desktop           para que arranque sola (escondida) al iniciar sesión
 #   Atajo Ctrl+Alt+G: en GNOME se configura solo; en KDE (Bazzite) y COSMIC (Pop!_OS 24.04) te dice cómo hacerlo.
 # Se puede volver a correr para actualizar. Para desinstalar: ./instalar.sh --desinstalar
 set -euo pipefail
@@ -11,10 +12,12 @@ ORIGEN="$(cd "$(dirname "$0")" && pwd)"
 DESTINO="${XDG_DATA_HOME:-$HOME/.local/share}/ruleta"
 COMANDO="$HOME/.local/bin/ruleta"
 ESCRITORIO="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ruleta.desktop"
+AUTOARRANQUE="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/ruleta.desktop"
 GNOME_RUTA="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/ruleta/"
 
 if [ "${1:-}" = "--desinstalar" ]; then
-    rm -rf "$DESTINO" "$COMANDO" "$ESCRITORIO"
+    if [ -x "$COMANDO" ]; then "$COMANDO" --salir || true; fi   # la que está corriendo de fondo
+    rm -rf "$DESTINO" "$COMANDO" "$ESCRITORIO" "$AUTOARRANQUE"
     if command -v gsettings >/dev/null && gsettings list-keys org.gnome.settings-daemon.plugins.media-keys >/dev/null 2>&1; then
         actuales="$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings)"
         nuevos="$(python3 -c 'import ast,sys; l=[x for x in ast.literal_eval(sys.argv[1].replace("@as ","")) if x!=sys.argv[2]]; print(l)' "$actuales" "$GNOME_RUTA")"
@@ -27,7 +30,7 @@ fi
 command -v python3 >/dev/null || { echo "ERROR: falta python3."; exit 1; }
 
 echo "==> Copiando la ruleta a $DESTINO"
-mkdir -p "$DESTINO" "$(dirname "$COMANDO")" "$(dirname "$ESCRITORIO")"
+mkdir -p "$DESTINO" "$(dirname "$COMANDO")" "$(dirname "$ESCRITORIO")" "$(dirname "$AUTOARRANQUE")"
 cp "$ORIGEN/ruleta.py" "$DESTINO/ruleta.py"
 
 if [ ! -x "$DESTINO/venv/bin/python" ]; then
@@ -67,8 +70,23 @@ Terminal=false
 Categories=Game;Utility;
 EOF
 
+cat > "$AUTOARRANQUE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Ruleta
+Comment=Queda de fondo esperando Ctrl+Alt+G
+Exec=$COMANDO --fondo
+Icon=input-gaming
+Terminal=false
+NoDisplay=true
+EOF
+
 echo "==> Probando que arranque (sin mostrar nada)"
 "$COMANDO" --listar
+
+echo "==> Dejándola corriendo de fondo (y arranca sola cada vez que iniciás sesión)"
+"$COMANDO" --salir   # si había una versión anterior corriendo, termina para que cargue la nueva
+setsid "$COMANDO" --fondo </dev/null >/dev/null 2>&1 &
 
 escritorio="${XDG_CURRENT_DESKTOP:-}"
 echo

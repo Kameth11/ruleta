@@ -2,12 +2,15 @@
 # Ruleta estilo menú de compra del CS para Linux (Bazzite, Pop!_OS): juegos de Steam y de Heroic (Epic),
 # accesos y combos propios (~/.config/ruleta/extras.txt), lo último que abriste (Recientes) y volumen.
 # Aparece centrada donde está el mouse.
-# La abre un atajo de teclado (Ctrl+Alt+G) que corre este script; si ya está abierta, el mismo atajo la cierra.
+# Queda corriendo de fondo (arranca sola con la sesión) y el atajo Ctrl+Alt+G la muestra o la esconde al instante:
+# el atajo corre este script, que solo le avisa por un socket a la que ya está corriendo (sin cargar Qt).
+# Si no hay ninguna corriendo, ese mismo proceso pasa a ser la de fondo y la muestra.
 # Uso: mové el mouse hacia una porción y hacé clic (cuenta la dirección, no hace falta estar justo encima).
 # 1-9 elige por número. Esc o clic derecho: vuelve un nivel o, en las categorías, la cierra.
 # Volumen muestra "General" y cada aplicación con el audio abierto; adentro: bajar, silenciar, subir.
 # Elegir eso no cierra la ruleta: podés bajar o subir varias veces seguidas.
 # --listar: muestra lo que encontró.  --captura <png>: guarda imágenes de prueba y sale.
+# --fondo: arranca escondida, esperando el atajo (lo usa el inicio automático).  --salir: termina la de fondo.
 
 import json
 import math
@@ -17,12 +20,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import socket
 from pathlib import Path
-
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QWidget
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "ruleta"
@@ -31,6 +30,20 @@ DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share")
 NO_SON_JUEGOS = re.compile(r"^(Proton|Steam Linux Runtime|Steamworks Common)", re.I)
 PORTADAS = ("library_600x900.jpg", "library_capsule.jpg", "library_header.jpg", "library_hero.jpg")
 RO, RI = 300, 105  # radio de afuera de la ruleta y del círculo del centro
+# Por acá el atajo le avisa a la ruleta que está corriendo de fondo.
+SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/ruleta-{os.getuid()}") / "ruleta.sock"
+
+
+def avisar(mensaje):
+    """Le manda el mensaje a la ruleta de fondo. False si no hay ninguna corriendo."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            s.connect(str(SOCKET))
+            s.sendall(mensaje)
+        return True
+    except OSError:
+        return False
 
 EXTRAS_EJEMPLO = """\
 # Accesos extra de la ruleta (categoría "Accesos"), en este orden.
@@ -299,199 +312,234 @@ def abrir(destino):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-class Ruleta(QWidget):
-    def __init__(self, cats, todos=()):
-        super().__init__()
-        self.setWindowTitle("Ruleta")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setMouseTracking(True)
-        self.categorias = cats
-        self.todos = list(todos)   # para encontrar por nombre los pasos de un combo
-        self.punto = None          # dónde está el mouse al abrir (centro de la ruleta)
-        self.imagenes = {}
-        self.fue_activa = False
-        self.pila = []   # niveles anteriores, para volver con Esc o clic derecho
-        self.mostrar(cats, None)
+def clase_ruleta():
+    """La ventana. Va dentro de una función para importar Qt solo cuando hace falta."""
+    global QEvent, QPointF, QRectF, Qt, QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath
+    global QPen, QPixmap, QWidget
+    from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
+    from PySide6.QtWidgets import QWidget
 
-    def mostrar(self, items, categoria):
-        self.items, self.categoria, self.elegido = items, categoria, -1
-        # En la ruleta de bajar/subir, el centro muestra el volumen (general o de esa aplicación).
-        self.estado = volumen(None, items[0].app) if items and items[0].volumen else None
-        self.update()
-
-    def pixmap(self, item):
-        if not item.imagen:
-            return None
-        if item.imagen not in self.imagenes:
-            pm = None
-            ruta = Path(os.path.expanduser(item.imagen))
-            if ruta.is_file():
-                pm = QPixmap(str(ruta))
+    class Ruleta(QWidget):
+        def __init__(self, cats, todos=()):
+            super().__init__()
+            self.setWindowTitle("Ruleta")
+            self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            self.setMouseTracking(True)
+            self.categorias = cats
+            self.todos = list(todos)   # para encontrar por nombre los pasos de un combo
+            self.punto = None          # dónde está el mouse al abrir (centro de la ruleta)
+            self.imagenes = {}
+            self.fue_activa = False
+            self.pila = []   # niveles anteriores, para volver con Esc o clic derecho
+            self.mostrar(cats, None)
+    
+        def mostrar(self, items, categoria):
+            self.items, self.categoria, self.elegido = items, categoria, -1
+            # En la ruleta de bajar/subir, el centro muestra el volumen (general o de esa aplicación).
+            self.estado = volumen(None, items[0].app) if items and items[0].volumen else None
+            self.update()
+    
+        def pixmap(self, item):
+            if not item.imagen:
+                return None
+            if item.imagen not in self.imagenes:
+                pm = None
+                ruta = Path(os.path.expanduser(item.imagen))
+                if ruta.is_file():
+                    pm = QPixmap(str(ruta))
+                else:
+                    for nombre in item.imagen.split(","):
+                        icono = QIcon.fromTheme(nombre.strip())
+                        if not icono.isNull():
+                            pm = icono.pixmap(256)
+                            break
+                self.imagenes[item.imagen] = pm if pm and not pm.isNull() else None
+            return self.imagenes[item.imagen]
+    
+        def showEvent(self, e):
+            # En X11 se sabe dónde está el mouse al abrir. En Wayland no: se toma al entrar el mouse (enterEvent).
+            if QGuiApplication.platformName() != "wayland":
+                self.punto = self.mapFromGlobal(QCursor.pos()).toPointF()
+            super().showEvent(e)
+    
+        def enterEvent(self, e):
+            if self.punto is None:
+                self.punto = e.position()
+                self.update()
+            super().enterEvent(e)
+    
+        def centro(self):
+            """Donde está el mouse (sin que la ruleta se salga de la pantalla); si no se sabe, el medio."""
+            if self.punto is None:
+                return QPointF(self.width() / 2, self.height() / 2)
+            borde = RO + 10
+            return QPointF(min(max(self.punto.x(), borde), max(borde, self.width() - borde)),
+                           min(max(self.punto.y(), borde), max(borde, self.height() - borde)))
+    
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            # Transparente como en Windows. Alfa 1 (no 0) para que el mouse cuente en toda la pantalla y no pase de largo.
+            p.fillRect(self.rect(), QColor(0, 0, 0, 1))
+            c = self.centro()
+            linea = QPen(QColor(255, 255, 255, 112), 1.5)
+    
+            p.setPen(QPen(QColor(255, 255, 255, 112), 2))
+            p.setBrush(QColor(0x12, 0x14, 0x17, 0xDD))
+            p.drawEllipse(c, RO, RO)
+    
+            exterior = QRectF(c.x() - RO, c.y() - RO, 2 * RO, 2 * RO)
+            interior = QRectF(c.x() - RI, c.y() - RI, 2 * RI, 2 * RI)
+            n = max(1, len(self.items))
+            paso = 360 / n
+            rm = (RO + RI) / 2 + 10
+            for i, item in enumerate(self.items):
+                # Ángulos de pantalla: 0 = derecha, -90 = arriba, crecen en sentido horario. Qt los cuenta al revés.
+                a0 = -90 - paso / 2 + i * paso
+                barrido = min(paso, 359.99)
+                camino = QPainterPath()
+                camino.arcMoveTo(exterior, -a0)
+                camino.arcTo(exterior, -a0, -barrido)
+                camino.arcTo(interior, -(a0 + barrido), barrido)
+                camino.closeSubpath()
+                p.setPen(linea)
+                p.setBrush(QColor(255, 255, 255, 0x50) if i == self.elegido else Qt.NoBrush)
+                p.drawPath(camino)
+    
+                a = math.radians(-90 + i * paso)
+                ancho = min(150, 0.85 * 2 * math.pi * rm / n)
+                p.setPen(QColor(220, 220, 220))
+                p.setFont(QFont(p.font().family(), 12 if self.categoria else 15, QFont.DemiBold))
+                p.drawText(QRectF(c.x() + rm * math.cos(a) - ancho / 2, c.y() + rm * math.sin(a) - 25, ancho, 50),
+                           Qt.AlignCenter | Qt.TextWordWrap, item.nombre.upper())
+                if i < 9:
+                    p.setPen(QColor(128, 128, 128))
+                    p.setFont(QFont(p.font().family(), 9))
+                    p.drawText(QRectF(c.x() + (RI + 14) * math.cos(a) - 10, c.y() + (RI + 14) * math.sin(a) - 8, 20, 16),
+                               Qt.AlignCenter, str(i + 1))
+    
+            # Centro: la imagen de lo que estás apuntando, con su nombre abajo.
+            r = RI - 8
+            item = self.items[self.elegido] if self.elegido >= 0 else None
+            pm = self.pixmap(item) if item else None
+            circulo = QPainterPath()
+            circulo.addEllipse(c, r, r)
+            p.save()
+            p.setClipPath(circulo)
+            if pm:
+                esc = pm.scaled(2 * r, 2 * r, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                p.drawPixmap(int(c.x() - esc.width() / 2), int(c.y() - esc.height() / 2), esc)
             else:
-                for nombre in item.imagen.split(","):
-                    icono = QIcon.fromTheme(nombre.strip())
-                    if not icono.isNull():
-                        pm = icono.pixmap(256)
-                        break
-            self.imagenes[item.imagen] = pm if pm and not pm.isNull() else None
-        return self.imagenes[item.imagen]
-
-    def showEvent(self, e):
-        # En X11 se sabe dónde está el mouse al abrir. En Wayland no: se toma al entrar el mouse (enterEvent).
-        if QGuiApplication.platformName() != "wayland":
-            self.punto = self.mapFromGlobal(QCursor.pos()).toPointF()
-        super().showEvent(e)
-
-    def enterEvent(self, e):
-        if self.punto is None:
-            self.punto = e.position()
-            self.update()
-        super().enterEvent(e)
-
-    def centro(self):
-        """Donde está el mouse (sin que la ruleta se salga de la pantalla); si no se sabe, el medio."""
-        if self.punto is None:
-            return QPointF(self.width() / 2, self.height() / 2)
-        borde = RO + 10
-        return QPointF(min(max(self.punto.x(), borde), max(borde, self.width() - borde)),
-                       min(max(self.punto.y(), borde), max(borde, self.height() - borde)))
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), QColor(0, 0, 0, 90))   # oscurece la pantalla (y hace que el mouse cuente en toda ella)
-        c = self.centro()
-        linea = QPen(QColor(255, 255, 255, 112), 1.5)
-
-        p.setPen(QPen(QColor(255, 255, 255, 112), 2))
-        p.setBrush(QColor(0x12, 0x14, 0x17, 0xDD))
-        p.drawEllipse(c, RO, RO)
-
-        exterior = QRectF(c.x() - RO, c.y() - RO, 2 * RO, 2 * RO)
-        interior = QRectF(c.x() - RI, c.y() - RI, 2 * RI, 2 * RI)
-        n = max(1, len(self.items))
-        paso = 360 / n
-        rm = (RO + RI) / 2 + 10
-        for i, item in enumerate(self.items):
-            # Ángulos de pantalla: 0 = derecha, -90 = arriba, crecen en sentido horario. Qt los cuenta al revés.
-            a0 = -90 - paso / 2 + i * paso
-            barrido = min(paso, 359.99)
-            camino = QPainterPath()
-            camino.arcMoveTo(exterior, -a0)
-            camino.arcTo(exterior, -a0, -barrido)
-            camino.arcTo(interior, -(a0 + barrido), barrido)
-            camino.closeSubpath()
-            p.setPen(linea)
-            p.setBrush(QColor(255, 255, 255, 0x50) if i == self.elegido else Qt.NoBrush)
-            p.drawPath(camino)
-
-            a = math.radians(-90 + i * paso)
-            ancho = min(150, 0.85 * 2 * math.pi * rm / n)
-            p.setPen(QColor(220, 220, 220))
-            p.setFont(QFont(p.font().family(), 12 if self.categoria else 15, QFont.DemiBold))
-            p.drawText(QRectF(c.x() + rm * math.cos(a) - ancho / 2, c.y() + rm * math.sin(a) - 25, ancho, 50),
-                       Qt.AlignCenter | Qt.TextWordWrap, item.nombre.upper())
-            if i < 9:
-                p.setPen(QColor(128, 128, 128))
-                p.setFont(QFont(p.font().family(), 9))
-                p.drawText(QRectF(c.x() + (RI + 14) * math.cos(a) - 10, c.y() + (RI + 14) * math.sin(a) - 8, 20, 16),
-                           Qt.AlignCenter, str(i + 1))
-
-        # Centro: la imagen de lo que estás apuntando, con su nombre abajo.
-        r = RI - 8
-        item = self.items[self.elegido] if self.elegido >= 0 else None
-        pm = self.pixmap(item) if item else None
-        circulo = QPainterPath()
-        circulo.addEllipse(c, r, r)
-        p.save()
-        p.setClipPath(circulo)
-        if pm:
-            esc = pm.scaled(2 * r, 2 * r, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            p.drawPixmap(int(c.x() - esc.width() / 2), int(c.y() - esc.height() / 2), esc)
-        else:
-            p.fillRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), QColor(0x1E, 0x3A, 0x5F) if item else QColor(0x1A, 0x1E, 0x24))
-        p.restore()
-        p.setPen(QPen(QColor(255, 255, 255, 112), 2))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(c, r, r)
-
-        if item:
-            texto = item.nombre + (f"\n{self.estado}" if self.estado else "")
-        else:
-            texto = self.estado or (self.categoria.nombre.upper() if self.categoria else "Ctrl+Alt+G")
-        caja = QRectF(c.x() - RI + 20, c.y() + RI * 0.3, 2 * RI - 40, 44)
-        p.fillRect(caja, QColor(0, 0, 0, 0xAA))
-        p.setPen(QColor(255, 255, 255))
-        p.setFont(QFont(p.font().family(), 10, QFont.Bold))
-        p.drawText(caja, Qt.AlignCenter | Qt.TextWordWrap, texto)
-
-    # La porción se elige por la dirección del mouse respecto del centro (como la ruleta del CS).
-    def mouseMoveEvent(self, e):
-        if not self.items:
-            return
-        d = e.position() - self.centro()
-        if math.hypot(d.x(), d.y()) < 40:
-            i = -1
-        else:
-            paso = 360 / len(self.items)
-            angulo = math.degrees(math.atan2(d.y(), d.x()))
-            i = int(((angulo + 90 + paso / 2) % 360) // paso) % len(self.items)
-        if i != self.elegido:
-            self.elegido = i
-            self.update()
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.elegir(self.elegido)
-        elif e.button() == Qt.RightButton:
-            self.atras()
-
-    def keyPressEvent(self, e):
-        if e.key() == Qt.Key_Escape:
-            self.atras()
-        elif Qt.Key_1 <= e.key() <= Qt.Key_9:
-            self.elegir(e.key() - Qt.Key_1)
-
-    def elegir(self, i):
-        if not 0 <= i < len(self.items):
-            return
-        item = self.items[i]
-        if item.mezclador:
-            item.hijos = hijos_volumen()   # las apps que suenan ahora
-        if item.hijos:
-            self.pila.append((self.items, self.categoria))
-            self.mostrar(item.hijos, item)
-        elif item.volumen:
-            self.estado = volumen(item.volumen, item.app)   # la ruleta queda abierta
-            self.update()
-        else:
-            self.close()
-            guardar_reciente(item.abrir)
-            if item.pasos:
-                hacer_combo(item.pasos, self.todos)
+                p.fillRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), QColor(0x1E, 0x3A, 0x5F) if item else QColor(0x1A, 0x1E, 0x24))
+            p.restore()
+            p.setPen(QPen(QColor(255, 255, 255, 112), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(c, r, r)
+    
+            if item:
+                texto = item.nombre + (f"\n{self.estado}" if self.estado else "")
             else:
-                abrir(item.abrir)
+                texto = self.estado or (self.categoria.nombre.upper() if self.categoria else "Ctrl+Alt+G")
+            caja = QRectF(c.x() - RI + 20, c.y() + RI * 0.3, 2 * RI - 40, 44)
+            p.fillRect(caja, QColor(0, 0, 0, 0xAA))
+            p.setPen(QColor(255, 255, 255))
+            p.setFont(QFont(p.font().family(), 10, QFont.Bold))
+            p.drawText(caja, Qt.AlignCenter | Qt.TextWordWrap, texto)
+    
+        # La porción se elige por la dirección del mouse respecto del centro (como la ruleta del CS).
+        def mouseMoveEvent(self, e):
+            if not self.items:
+                return
+            d = e.position() - self.centro()
+            if math.hypot(d.x(), d.y()) < 40:
+                i = -1
+            else:
+                paso = 360 / len(self.items)
+                angulo = math.degrees(math.atan2(d.y(), d.x()))
+                i = int(((angulo + 90 + paso / 2) % 360) // paso) % len(self.items)
+            if i != self.elegido:
+                self.elegido = i
+                self.update()
+    
+        def mouseReleaseEvent(self, e):
+            if e.button() == Qt.LeftButton:
+                self.elegir(self.elegido)
+            elif e.button() == Qt.RightButton:
+                self.atras()
+    
+        def keyPressEvent(self, e):
+            if e.key() == Qt.Key_Escape:
+                self.atras()
+            elif Qt.Key_1 <= e.key() <= Qt.Key_9:
+                self.elegir(e.key() - Qt.Key_1)
+    
+        def elegir(self, i):
+            if not 0 <= i < len(self.items):
+                return
+            item = self.items[i]
+            if item.mezclador:
+                item.hijos = hijos_volumen()   # las apps que suenan ahora
+            if item.hijos:
+                self.pila.append((self.items, self.categoria))
+                self.mostrar(item.hijos, item)
+            elif item.volumen:
+                self.estado = volumen(item.volumen, item.app)   # la ruleta queda abierta
+                self.update()
+            else:
+                self.hide()
+                guardar_reciente(item.abrir)
+                if item.pasos:
+                    hacer_combo(item.pasos, self.todos)
+                else:
+                    abrir(item.abrir)
+    
+        def atras(self):   # vuelve un nivel (app -> Volumen -> categorías); desde las categorías, cierra
+            if self.pila:
+                self.mostrar(*self.pila.pop())
+            else:
+                self.hide()
+    
+        def abrir_de_nuevo(self):
+            """Cada vez que se muestra: datos al día (juegos, accesos, recientes), en las categorías y al medio."""
+            cats, self.todos = categorias()
+            self.categorias = cats
+            self.pila, self.punto, self.fue_activa = [], None, False
+            self.mostrar(cats, None)
+            # Maximizada y no en pantalla completa: COSMIC pone un fondo gris opaco detrás de las ventanas en
+            # pantalla completa, y así no se vería lo de atrás. Maximizada ocupa todo menos los paneles.
+            self.showMaximized()
+            self.raise_()
+            self.activateWindow()
 
-    def atras(self):   # vuelve un nivel (app -> Volumen -> categorías); desde las categorías, cierra
-        if self.pila:
-            self.mostrar(*self.pila.pop())
-        else:
-            self.close()
+        def closeEvent(self, e):   # Alt+F4 o cerrarla desde el sistema: solo se esconde, sigue de fondo
+            e.ignore()
+            self.hide()
 
-    def changeEvent(self, e):
-        # Si pasás a otra ventana, se cierra (solo después de haber tenido el foco alguna vez).
-        if e.type() == QEvent.ActivationChange:
-            if self.isActiveWindow():
-                self.fue_activa = True
-            elif self.fue_activa:
-                self.close()
-        super().changeEvent(e)
+        def changeEvent(self, e):
+            # Si pasás a otra ventana, se cierra (solo después de haber tenido el foco alguna vez).
+            if e.type() == QEvent.ActivationChange:
+                if self.isActiveWindow():
+                    self.fue_activa = True
+                elif self.fue_activa:
+                    self.hide()
+            super().changeEvent(e)
+
+    return Ruleta
 
 
 def main():
     args = sys.argv[1:]
+    if "--salir" in args:   # termina la que está corriendo de fondo (si hay)
+        if avisar(b"salir"):
+            import time
+            for _ in range(25):   # espera (hasta 5 s) a que termine, así se puede arrancar otra enseguida
+                time.sleep(0.2)
+                if not avisar(b"nada"):
+                    break
+        return
     if "--listar" in args:
         for cat in categorias()[0]:
             print(cat.nombre)
@@ -499,24 +547,19 @@ def main():
                 print(f"   {j.nombre:<30} {j.abrir or j.volumen}")
         return
     captura = args[args.index("--captura") + 1] if "--captura" in args else None
+    fondo = "--fondo" in args
 
+    # El atajo: si ya hay una ruleta de fondo, que se muestre (o se esconda) y listo. Esto no carga Qt.
+    if not captura and avisar(b"nada" if fondo else b"alternar"):
+        return
+
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtNetwork import QLocalServer
+    Ruleta = clase_ruleta()
     app = QApplication(sys.argv)
     app.setApplicationName("ruleta")
     app.setDesktopFileName("ruleta")
-
-    if not captura:
-        # El mismo atajo abre y cierra: si ya hay una ruleta abierta, se le avisa que se cierre y listo.
-        nombre = f"ruleta-{os.getuid()}"
-        otra = QLocalSocket()
-        otra.connectToServer(nombre)
-        if otra.waitForConnected(200):
-            otra.write(b"cerrar")
-            otra.waitForBytesWritten(200)
-            return
-        QLocalServer.removeServer(nombre)
-        servidor = QLocalServer()
-        servidor.listen(nombre)
-        servidor.newConnection.connect(app.quit)
+    app.setQuitOnLastWindowClosed(False)   # esconderla no la termina: sigue esperando el atajo
 
     ruleta = Ruleta(*categorias())
 
@@ -537,7 +580,29 @@ def main():
         ruleta.grab().save(re.sub(r"\.png$", "", captura) + "-app.png")
         return
 
-    ruleta.showFullScreen()
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    QLocalServer.removeServer(str(SOCKET))   # uno viejo que quedó de una sesión anterior
+    servidor = QLocalServer()
+    if not servidor.listen(str(SOCKET)):
+        sys.exit(f"No pude escuchar en {SOCKET}: {servidor.errorString()}")
+
+    def mensaje():
+        while servidor.hasPendingConnections():
+            con = servidor.nextPendingConnection()
+            con.waitForReadyRead(200)
+            texto = bytes(con.readAll())
+            if texto == b"salir":   # el instalador, para cargar la versión nueva o desinstalar
+                app.quit()
+            elif texto == b"alternar":
+                if ruleta.isVisible():
+                    ruleta.hide()
+                else:
+                    ruleta.abrir_de_nuevo()
+            con.disconnectFromServer()
+    servidor.newConnection.connect(mensaje)
+
+    if not fondo:
+        ruleta.abrir_de_nuevo()
     sys.exit(app.exec())
 
 
