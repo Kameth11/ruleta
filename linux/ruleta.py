@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Ruleta estilo menú de compra del CS para Linux (Bazzite, Pop!_OS): juegos de Steam y de Heroic (Epic),
 # accesos y combos propios (~/.config/ruleta/extras.txt), lo último que abriste (Recientes) y volumen.
-# Aparece centrada donde está el mouse.
+# Aparece en el medio de la pantalla.
 # Queda corriendo de fondo (arranca sola con la sesión) y el atajo Ctrl+Alt+G la muestra o la esconde al instante:
 # el atajo corre este script, que solo le avisa por un socket a la que ya está corriendo (sin cargar Qt).
 # Si no hay ninguna corriendo, ese mismo proceso pasa a ser la de fondo y la muestra.
@@ -314,10 +314,10 @@ def abrir(destino):
 
 def clase_ruleta():
     """La ventana. Va dentro de una función para importar Qt solo cuando hace falta."""
-    global QEvent, QPointF, QRectF, Qt, QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath
+    global QEvent, QPointF, QRectF, Qt, QColor, QFont, QIcon, QPainter, QPainterPath
     global QPen, QPixmap, QWidget
     from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
-    from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
+    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
     from PySide6.QtWidgets import QWidget
 
     class Ruleta(QWidget):
@@ -329,7 +329,6 @@ def clase_ruleta():
             self.setMouseTracking(True)
             self.categorias = cats
             self.todos = list(todos)   # para encontrar por nombre los pasos de un combo
-            self.punto = None          # dónde está el mouse al abrir (centro de la ruleta)
             self.imagenes = {}
             self.fue_activa = False
             self.pila = []   # niveles anteriores, para volver con Esc o clic derecho
@@ -358,26 +357,11 @@ def clase_ruleta():
                 self.imagenes[item.imagen] = pm if pm and not pm.isNull() else None
             return self.imagenes[item.imagen]
     
-        def showEvent(self, e):
-            # En X11 se sabe dónde está el mouse al abrir. En Wayland no: se toma al entrar el mouse (enterEvent).
-            if QGuiApplication.platformName() != "wayland":
-                self.punto = self.mapFromGlobal(QCursor.pos()).toPointF()
-            super().showEvent(e)
-    
-        def enterEvent(self, e):
-            if self.punto is None:
-                self.punto = e.position()
-                self.update()
-            super().enterEvent(e)
-    
         def centro(self):
-            """Donde está el mouse (sin que la ruleta se salga de la pantalla); si no se sabe, el medio."""
-            if self.punto is None:
-                return QPointF(self.width() / 2, self.height() / 2)
-            borde = RO + 10
-            return QPointF(min(max(self.punto.x(), borde), max(borde, self.width() - borde)),
-                           min(max(self.punto.y(), borde), max(borde, self.height() - borde)))
-    
+            """Siempre en el medio. En Wayland no se sabe dónde está el mouse hasta que se mueve, y seguirlo
+            hacía que la ruleta apareciera en el medio y después saltara: mejor que quede siempre en el mismo lugar."""
+            return QPointF(self.width() / 2, self.height() / 2)
+
         def paintEvent(self, _):
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing)
@@ -506,7 +490,7 @@ def clase_ruleta():
             """Cada vez que se muestra: datos al día (juegos, accesos, recientes), en las categorías y al medio."""
             cats, self.todos = categorias()
             self.categorias = cats
-            self.pila, self.punto, self.fue_activa = [], None, False
+            self.pila, self.fue_activa = [], False
             self.mostrar(cats, None)
             # Maximizada y no en pantalla completa: COSMIC pone un fondo gris opaco detrás de las ventanas en
             # pantalla completa, y así no se vería lo de atrás. Maximizada ocupa todo menos los paneles.

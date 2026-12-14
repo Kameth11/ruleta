@@ -3,7 +3,7 @@
 Ruleta estilo menú de compra del CS para abrir juegos de Steam y Epic, accesos propios, combos y controlar el
 volumen (general y por aplicación). Windows 10/11 y Linux (Bazzite, Pop!_OS).
 
-- Aparece donde está el mouse. Mové el mouse hacia una porción y hacé clic, o apretá su número (1-9).
+- En Windows aparece donde está el mouse; en Linux, en el medio de la pantalla. Mové el mouse hacia una porción y hacé clic, o apretá su número (1-9).
 - Esc o clic derecho: vuelve un nivel o la cierra.
 - Categorías: Recientes, Accesos, Combos, Steam, Epic (Heroic en Linux) y Volumen.
 
