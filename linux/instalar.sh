@@ -32,7 +32,7 @@ command -v python3 >/dev/null || { echo "ERROR: falta python3."; exit 1; }
 
 echo "==> Copiando la ruleta a $DESTINO"
 mkdir -p "$DESTINO" "$(dirname "$COMANDO")" "$(dirname "$ESCRITORIO")" "$(dirname "$AUTOARRANQUE")"
-cp "$ORIGEN/ruleta.py" "$DESTINO/ruleta.py"
+cp "$ORIGEN/ruleta.py" "$ORIGEN/editor.py" "$DESTINO/"
 
 if [ ! -x "$DESTINO/venv/bin/python" ]; then
     echo "==> Creando un Python propio para la ruleta (no toca el del sistema)"
@@ -125,4 +125,4 @@ else
     echo "  $COMANDO"
 fi
 echo
-echo "Tus accesos propios están en ~/.config/ruleta/extras.txt"
+echo "Para crear o cambiar accesos y combos: en la ruleta, Combos (o Accesos) -> Crear o editar."

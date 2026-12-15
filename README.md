@@ -31,10 +31,16 @@ Desinstalar: `bash linux/instalar.sh --desinstalar`.
 
 ## Tus accesos y combos
 
+**Linux:** Ctrl+Alt+G → Combos (o Accesos) → **Crear o editar**. Se abre una ventana donde buscás programas, juegos
+o páginas y los sumás con un clic. Con una sola cosa queda en Accesos; con dos o más, es un combo que abre todo junto.
+
+**Windows:** Ctrl+Alt+G → Accesos → **Editar accesos** abre el archivo de texto.
+
+Los dos guardan en un archivo que también se puede editar a mano (actualizar no lo pisa):
+
 - Windows: `%LOCALAPPDATA%\Ruleta\extras.txt`
 - Linux: `~/.config/ruleta/extras.txt`
 
-La forma fácil de abrirlo: Ctrl+Alt+G → Accesos → **Editar accesos**. Actualizar no pisa ese archivo.
 El formato está explicado adentro:
 
 ```

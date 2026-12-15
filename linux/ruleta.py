@@ -9,6 +9,7 @@
 # 1-9 elige por número. Esc o clic derecho: vuelve un nivel o, en las categorías, la cierra.
 # Volumen muestra "General" y cada aplicación con el audio abierto; adentro: bajar, silenciar, subir.
 # Elegir eso no cierra la ruleta: podés bajar o subir varias veces seguidas.
+# Los accesos y combos se crean y editan con una ventana (editor.py): Accesos o Combos -> "Crear o editar".
 # --listar: muestra lo que encontró.  --captura <png>: guarda imágenes de prueba y sale.
 # --fondo: arranca escondida, esperando el atajo (lo usa el inicio automático).  --salir: termina la de fondo.
 
@@ -50,6 +51,8 @@ EXTRAS_EJEMPLO = """\
 # Una línea por cosa:   Nombre | qué abrir | ícono (opcional)
 #   "qué abrir": una página web, una carpeta, un link (discord://) o un comando (por ejemplo: flatpak run com.discordapp.Discord).
 #   "ícono": la ruta de una imagen, o el nombre de un ícono del sistema (web-browser, folder-download, discord...).
+# La forma fácil de cambiar esto es desde la ruleta: Accesos o Combos -> "Crear o editar".
+# Un programa instalado también se puede poner como app:identificador (así lo guarda esa ventana).
 # Las líneas que empiezan con # no se leen. Los cambios se ven la próxima vez que abrís la ruleta.
 
 #
@@ -66,7 +69,10 @@ Discord | discord:// | discord
 
 
 class Item:
-    def __init__(self, nombre, abrir=None, imagen=None, hijos=None, volumen=None, app=None, mezclador=False, pasos=None):
+    def __init__(self, nombre, abrir=None, imagen=None, hijos=None, volumen=None, app=None, mezclador=False, pasos=None,
+                 linea=None, editar=False):
+        self.linea = linea          # la línea de extras.txt de donde salió
+        self.editar = editar        # abre la ventana para crear o editar accesos y combos
         self.pasos = pasos          # si está, es un combo: cada paso se hace en orden
         self.nombre = nombre
         self.abrir = abrir          # qué se abre al elegirlo
@@ -150,9 +156,70 @@ def extras():
         c = [x.strip() for x in linea.split("|")]
         if len(c) >= 2 and c[0] and c[1]:
             combo = re.match(r"combo:\s*(.+)$", c[1], re.I)
-            pasos = [x.strip() for x in combo.group(1).split("+") if x.strip()] if combo else None
-            items.append(Item(c[0], abrir=c[1], imagen=c[2] if len(c) >= 3 and c[2] else None, pasos=pasos))
+            pasos = separar_pasos(combo.group(1)) if combo else None
+            items.append(Item(c[0], abrir=c[1], imagen=c[2] if len(c) >= 3 and c[2] else None, pasos=pasos,
+                              linea=linea))
     return items
+
+
+def apps_instaladas():
+    """Los programas del menú de aplicaciones: {"app:identificador": Item}. Item.busqueda: texto para buscarlos."""
+    carpetas = [DATA] + [Path(x) for x in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if x]
+    carpetas += [DATA / "flatpak/exports/share", Path("/var/lib/flatpak/exports/share"), Path("/var/lib/snapd/desktop")]
+    idioma = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").split(".")[0]
+    idiomas = [f"[{idioma}]", f"[{idioma.split('_')[0]}]", ""]
+    escritorios = set((os.environ.get("XDG_CURRENT_DESKTOP") or "").split(":"))
+    apps, vistas = {}, set()
+    for carpeta in carpetas:
+        for archivo in sorted((carpeta / "applications").rglob("*.desktop")):
+            ident = str(archivo.relative_to(carpeta / "applications"))[:-len(".desktop")].replace("/", "-")
+            if ident in vistas or ident == "ruleta":   # la primera carpeta manda, aunque sea para ocultarlo
+                continue
+            vistas.add(ident)
+            try:
+                texto = archivo.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            principal = re.search(r"^\[Desktop Entry\]\s*$(.*?)(?=^\[|\Z)", texto, re.M | re.S)
+            d = dict(re.findall(r"^([\w\-\[\]@.]+)[ \t]*=[ \t]*(.*?)[ \t]*$", principal.group(1), re.M)) if principal else {}
+            solo = {x for x in d.get("OnlyShowIn", "").split(";") if x}
+            if (d.get("Type") != "Application" or not d.get("Exec") or not d.get("Name")
+                    or "true" in (d.get("NoDisplay"), d.get("Hidden"), d.get("Terminal"))
+                    or (solo and not solo & escritorios) or escritorios & set(filter(None, d.get("NotShowIn", "").split(";")))):
+                continue
+            nombre = next(d["Name" + i] for i in idiomas if d.get("Name" + i))
+            item = Item(nombre, abrir=f"app:{ident}", imagen=d.get("Icon"))
+            item.comando = d["Exec"]
+            item.busqueda = " ".join(d.get(c + i, "") for c in ("Name", "GenericName", "Keywords") for i in idiomas)
+            apps[item.abrir] = item
+    return apps
+
+
+def separar_pasos(texto):
+    return [x.strip() for x in texto.split("+") if x.strip()]
+
+
+def guardar_extra(vieja, nueva, paso_viejo=None, paso_nuevo=None):
+    """Cambia una línea de extras.txt sin tocar el resto (ni los comentarios). Sin vieja, la agrega; sin nueva, la borra.
+    Los combos que usaban paso_viejo pasan a usar paso_nuevo, así cambiarle el nombre a un acceso no los rompe."""
+    archivo = (CONFIG / "extras.txt").resolve()
+    lineas = archivo.read_text(encoding="utf-8").splitlines()
+    if vieja in lineas:
+        i = lineas.index(vieja)
+        lineas[i:i + 1] = [nueva] if nueva else []
+    elif nueva:
+        lineas.append(nueva)
+    if paso_viejo and paso_nuevo and paso_viejo != paso_nuevo and not set("+|") & set(paso_nuevo):
+        for i, linea in enumerate(lineas):
+            m = re.match(r"([^#|][^|]*\|\s*combo:\s*)([^|]+?)(\s*(?:\|.*)?)$", linea, re.I)
+            if m:
+                pasos = separar_pasos(m.group(2))
+                if paso_viejo.lower() in [x.lower() for x in pasos]:
+                    pasos = [paso_nuevo if x.lower() == paso_viejo.lower() else x for x in pasos]
+                    lineas[i] = m.group(1) + " + ".join(pasos) + m.group(3)
+    temporal = archivo.with_name(archivo.name + ".nuevo")   # si algo falla a mitad de camino, el original queda sano
+    temporal.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    os.replace(temporal, archivo)
 
 
 RECIENTES = CONFIG / "recientes.txt"
@@ -181,24 +248,27 @@ def categorias():
     recientes = [por_abrir[a] for a in leer_recientes() if a in por_abrir]
     cats = []
     for nombre, hijos, icono in (("Recientes", recientes, "document-open-recent"),
-                                 # "Editar accesos" siempre, así quien recién instala sabe dónde cargar lo suyo
-                                 ("Accesos", [j for j in propios if not j.pasos] +
-                                  [Item("Editar accesos", abrir=str(CONFIG / "extras.txt"),
-                                        imagen="accessories-text-editor,text-editor")], None),
+                                 ("Accesos", [j for j in propios if not j.pasos], None),
                                  ("Combos", [j for j in propios if j.pasos], None),
                                  ("Steam", steam, "steam,com.valvesoftware.Steam"),
                                  ("Epic", heroic, "heroic,com.heroicgameslauncher.hgl")):
+        titulo = f"{nombre} ({len(hijos)})" if hijos else nombre
+        if nombre in ("Accesos", "Combos"):   # siempre, así quien recién instala sabe dónde cargar lo suyo
+            hijos = hijos + [Item("Crear o editar", editar=True, imagen="accessories-text-editor,text-editor")]
         if hijos:
-            cats.append(Item(f"{nombre} ({len(hijos)})", hijos=hijos, imagen=icono))
+            cats.append(Item(titulo, hijos=hijos, imagen=icono))
     cats.append(Item("Volumen", imagen="audio-volume-high", hijos=[], mezclador=True))
     return cats, todos
+
+
+PASO_VOLUMEN = re.compile(r"(.+?)\s+(\d{1,3})\s*%$")
 
 
 def hacer_combo(pasos, todos):
     """Cada paso: el nombre de algo de la ruleta, "App 30%" (volumen de esa app) o algo para abrir tal cual."""
     for paso in pasos:
         try:
-            m = re.match(r"(.+?)\s+(\d{1,3})\s*%$", paso)
+            m = PASO_VOLUMEN.match(paso)
             if m:
                 quien, nivel = m.group(1).lower(), min(100, int(m.group(2)))
                 for f in flujos_de_audio():
@@ -305,9 +375,20 @@ def volumen(accion=None, app=None):
 
 
 def abrir(destino):
+    if destino.startswith("app:"):   # un programa instalado: el comando de su .desktop, sin los %u, %F, etc.
+        app = apps_instaladas().get(destino)
+        if not app:
+            raise OSError(f"No está instalado: {destino[4:]}")
+        cmd = [x.replace("%%", "%") for x in shlex.split(app.comando) if not re.fullmatch(r"%[a-zA-Z]", x)]
+        lanzar(cmd)
+        return
     destino = os.path.expanduser(destino)
     # Páginas, links y carpetas los abre el programa que el sistema tenga para eso; lo demás es un comando.
     cmd = ["xdg-open", destino] if "://" in destino or os.path.exists(destino) else shlex.split(destino)
+    lanzar(cmd)
+
+
+def lanzar(cmd):
     subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -331,6 +412,7 @@ def clase_ruleta():
             self.todos = list(todos)   # para encontrar por nombre los pasos de un combo
             self.imagenes = {}
             self.fue_activa = False
+            self.editor = None   # la ventana de "Crear o editar", mientras esté abierta
             self.pila = []   # niveles anteriores, para volver con Esc o clic derecho
             self.mostrar(cats, None)
     
@@ -472,6 +554,9 @@ def clase_ruleta():
             elif item.volumen:
                 self.estado = volumen(item.volumen, item.app)   # la ruleta queda abierta
                 self.update()
+            elif item.editar:
+                self.hide()
+                self.abrir_editor()
             else:
                 self.hide()
                 guardar_reciente(item.abrir)
@@ -480,6 +565,14 @@ def clase_ruleta():
                 else:
                     abrir(item.abrir)
     
+        def abrir_editor(self):
+            from editor import Editor
+            if not (self.editor and self.editor.isVisible()):
+                self.editor = Editor()
+            self.editor.show()
+            self.editor.raise_()
+            self.editor.activateWindow()
+
         def atras(self):   # vuelve un nivel (app -> Volumen -> categorías); desde las categorías, cierra
             if self.pila:
                 self.mostrar(*self.pila.pop())
@@ -514,6 +607,16 @@ def clase_ruleta():
     return Ruleta
 
 
+def tema_de_iconos():
+    """En COSMIC, Qt no sabe qué tema de íconos hay y no encuentra los comunes (carpeta, navegador, volumen)."""
+    from PySide6.QtGui import QIcon
+    if QIcon.themeName() in ("", "hicolor"):
+        for tema in ("Cosmic", "Pop", "Adwaita", "breeze"):
+            QIcon.setThemeName(tema)
+            if QIcon.hasThemeIcon("folder"):
+                break
+
+
 def main():
     args = sys.argv[1:]
     if "--salir" in args:   # termina la que está corriendo de fondo (si hay)
@@ -528,7 +631,7 @@ def main():
         for cat in categorias()[0]:
             print(cat.nombre)
             for j in cat.hijos:
-                print(f"   {j.nombre:<30} {j.abrir or j.volumen}")
+                print(f"   {j.nombre:<30} {j.abrir or j.volumen or ''}")
         return
     captura = args[args.index("--captura") + 1] if "--captura" in args else None
     fondo = "--fondo" in args
@@ -543,6 +646,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ruleta")
     app.setDesktopFileName("ruleta")
+    tema_de_iconos()
     app.setQuitOnLastWindowClosed(False)   # esconderla no la termina: sigue esperando el atajo
 
     ruleta = Ruleta(*categorias())
